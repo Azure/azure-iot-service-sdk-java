@@ -3,7 +3,11 @@
 Release history for the Azure IoT Hub Service SDK for Java,
 `com.microsoft.azure.sdk.iot:iot-service-client`.
 
-## 2.1.11 - Unreleased
+## 2.1.12 - Unreleased
+
+- Add TLS server host name validation for AMQPS and AMQPS_WS connections.
+
+## 2.1.11 - 2026-10-30
 
 - Fix service clients failing to recover when IoT Hub detaches an AMQP link
   without closing the connection, causing `MessagingClient.open()` to time

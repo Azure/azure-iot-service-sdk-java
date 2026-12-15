@@ -5,6 +5,7 @@
 
 package com.microsoft.azure.sdk.iot.service.transport.amqps;
 
+import com.azure.core.credential.TokenCredential;
 import com.microsoft.azure.proton.transport.proxy.impl.ProxyHandlerImpl;
 import com.microsoft.azure.proton.transport.proxy.impl.ProxyImpl;
 import com.microsoft.azure.proton.transport.ws.impl.WebSocketImpl;
@@ -31,6 +32,7 @@ import org.apache.qpid.proton.engine.Sasl;
 import org.apache.qpid.proton.engine.Sender;
 import org.apache.qpid.proton.engine.Session;
 import org.apache.qpid.proton.engine.SslDomain;
+import org.apache.qpid.proton.engine.SslPeerDetails;
 import org.apache.qpid.proton.engine.Transport;
 import org.apache.qpid.proton.engine.impl.TransportInternal;
 import org.apache.qpid.proton.message.Message;
@@ -48,6 +50,9 @@ import java.util.function.Function;
 @RunWith(JMockit.class)
 public class EventReceivingConnectionHandlerTest
 {
+    private static final String HOST_NAME = "hub.example.com";
+
+    @Mocked TokenCredential credential;
     @Mocked Handshaker handshaker;
     @Mocked FlowController flowcontroller;
     @Mocked Proton proton;
@@ -59,6 +64,7 @@ public class EventReceivingConnectionHandlerTest
     @Mocked WebSocketImpl webSocket;
     @Mocked Sasl sasl;
     @Mocked SslDomain sslDomain;
+    @Mocked SslPeerDetails sslPeerDetails;
     @Mocked Event event;
     @Mocked Receiver receiver;
     @Mocked Delivery delivery;
@@ -102,18 +108,48 @@ public class EventReceivingConnectionHandlerTest
         Object amqpReceiveHandler = Deencapsulation.newInstance(EventReceivingConnectionHandler.class, hostName, userName, String.class, iotHubServiceClientProtocol, fileUploadNotificationReceivedCallback, mockedProxyOptions, mockedSslContext, 230);
     }
 
-    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_009: [The event handler shall set the SASL PLAIN authentication on the Transport using the given user name and sas token]
-    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_010: [The event handler shall set VERIFY_PEER authentication mode on the domain of the Transport]
-    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_018: [The event handler shall initialize WebSocket if the protocol is AMQP_WS]
     @Test
-    public void onConnectionBoundCallFlowAndInitOkAmqps()
+    public void onConnectionBoundVerifiesHubNameForAmqps()
     {
-        // Arrange
-        final String connectionString = "aaa";
-        IotHubServiceClientProtocol iotHubServiceClientProtocol = IotHubServiceClientProtocol.AMQPS_WS;
-        Object amqpReceiveHandler = new EventReceivingConnectionHandler(connectionString, iotHubServiceClientProtocol, fileUploadNotificationReceivedCallback, null, null, mockedProxyOptions, mockedSslContext, 230);
+        verifyConnectionBound(IotHubServiceClientProtocol.AMQPS, null, 5671);
+    }
 
-        // Assert
+    @Test
+    public void onConnectionBoundVerifiesHubNameForAmqpsWs()
+    {
+        verifyConnectionBound(IotHubServiceClientProtocol.AMQPS_WS, null, 443);
+    }
+
+    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_018: [The event handler shall initialize WebSocket if the protocol is AMQPS_WS]
+    @Test
+    public void onConnectionBoundVerifiesHubNameForAmqpsWsWithProxy()
+    {
+        new Expectations()
+        {
+            {
+                new ProxyImpl();
+                result = mockedProxyImpl;
+                new ProxyHandlerImpl();
+                result = mockedProxyHandlerImpl;
+                mockedProxyImpl.configure(HOST_NAME + ":443", (Map<String, String>) any, mockedProxyHandlerImpl, transportInternal);
+                transportInternal.addTransportLayer(mockedProxyImpl);
+                new WebSocketImpl(anyInt);
+                result = webSocket;
+                webSocket.configure(HOST_NAME, anyString, anyString, 443, anyString, null, null);
+                transportInternal.addTransportLayer(webSocket);
+            }
+        };
+
+        verifyConnectionBound(IotHubServiceClientProtocol.AMQPS_WS, mockedProxyOptions, 443);
+    }
+
+    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_009: [The event handler shall set the SASL mechanism to ANONYMOUS]
+    // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_25_010: [The event handler shall use VERIFY_PEER_NAME with the IoT Hub host name and port]
+    private void verifyConnectionBound(IotHubServiceClientProtocol protocol, ProxyOptions proxyOptions, int expectedPort)
+    {
+        EventReceivingConnectionHandler handler = new EventReceivingConnectionHandler(
+            HOST_NAME, credential, protocol, fileUploadNotificationReceivedCallback, null, null, proxyOptions, mockedSslContext, 230);
+
         new Expectations()
         {
             {
@@ -121,25 +157,19 @@ public class EventReceivingConnectionHandlerTest
                 result = connection;
                 connection.getTransport();
                 result = transportInternal;
-                new ProxyImpl();
-                result = mockedProxyImpl;
-                new ProxyHandlerImpl();
-                result = mockedProxyHandlerImpl;
-                mockedProxyImpl.configure(anyString, (Map<String, String>) any, mockedProxyHandlerImpl, transportInternal);
-                transportInternal.addTransportLayer(mockedProxyImpl);
-                new WebSocketImpl(anyInt);
-                result = webSocket;
-                webSocket.configure(anyString, anyString, anyString, 443, anyString, null, null);
-                transportInternal.addTransportLayer(webSocket);
+                transportInternal.sasl().setMechanisms("ANONYMOUS");
                 Proton.sslDomain();
                 result = sslDomain;
+                sslDomain.setSslContext(mockedSslContext);
                 sslDomain.init(SslDomain.Mode.CLIENT);
-                sslDomain.setPeerAuthentication(SslDomain.VerifyMode.VERIFY_PEER);
-                transportInternal.ssl(sslDomain);
+                sslDomain.setPeerAuthentication(SslDomain.VerifyMode.VERIFY_PEER_NAME);
+                Proton.sslPeerDetails(HOST_NAME, expectedPort);
+                result = sslPeerDetails;
+                transportInternal.ssl(sslDomain, sslPeerDetails);
             }
         };
-        // Act
-        Deencapsulation.invoke(amqpReceiveHandler, "onConnectionBound", event);
+
+        handler.onConnectionBound(event);
     }
 
     // Tests_SRS_SERVICE_SDK_JAVA_AMQPFILEUPLOADNOTIFICATIONRECEIVEDHANDLER_34_023: [if 'connectionWasOpened' is false, or 'isConnectionError' is true, this function shall throw an IOException]
