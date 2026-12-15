@@ -188,7 +188,8 @@ abstract class AmqpConnectionHandler extends ErrorLoggingBaseHandlerWithCleanup 
     }
 
     /**
-     * Event handler for the connection bound event
+     * Configure the AMQP transport to verify the IoT Hub host name during the TLS handshake.
+     *
      * @param event The proton event object
      */
     @Override
@@ -199,7 +200,8 @@ abstract class AmqpConnectionHandler extends ErrorLoggingBaseHandlerWithCleanup 
         // Convert from seconds to milliseconds since this proton-j API only accepts keep alive in milliseconds
         transport.setIdleTimeout(this.keepAliveIntervalSeconds * 1000);
 
-        if (this.protocol == IotHubServiceClientProtocol.AMQPS_WS)
+        boolean useWebSockets = this.protocol == IotHubServiceClientProtocol.AMQPS_WS;
+        if (useWebSockets)
         {
             WebSocketImpl webSocket = new WebSocketImpl(MAX_MESSAGE_PAYLOAD_SIZE);
             webSocket.configure(this.hostName, WEB_SOCKET_PATH, WEB_SOCKET_QUERY, AMQPS_WS_PORT, WEB_SOCKET_SUB_PROTOCOL, null, null);
@@ -212,8 +214,11 @@ abstract class AmqpConnectionHandler extends ErrorLoggingBaseHandlerWithCleanup 
         transport.sasl().setMechanisms("ANONYMOUS");
 
         SslDomain domain = makeDomain();
-        domain.setPeerAuthentication(SslDomain.VerifyMode.VERIFY_PEER);
-        transport.ssl(domain);
+        domain.setPeerAuthentication(SslDomain.VerifyMode.VERIFY_PEER_NAME);
+
+        // The hub remains the TLS peer even when the connection is tunneled through a proxy.
+        int port = useWebSockets ? AMQPS_WS_PORT : AMQPS_PORT;
+        transport.ssl(domain, Proton.sslPeerDetails(this.hostName, port));
 
         if (this.proxyOptions != null)
         {
@@ -303,8 +308,7 @@ abstract class AmqpConnectionHandler extends ErrorLoggingBaseHandlerWithCleanup 
     }
 
     /**
-     * Create Proton SslDomain object from Address using the given Ssl mode
-     * @return The created Ssl domain
+     * @return A client TLS domain using the configured SSL context or the SDK default.
      */
     private SslDomain makeDomain()
     {
