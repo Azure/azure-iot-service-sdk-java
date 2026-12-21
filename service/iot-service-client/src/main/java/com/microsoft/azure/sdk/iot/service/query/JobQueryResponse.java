@@ -83,7 +83,12 @@ public class JobQueryResponse
      */
     public boolean hasNext()
     {
-        return this.jobs.hasNext() || this.continuationToken != null;
+        return this.jobs.hasNext() || hasMorePages();
+    }
+
+    private boolean hasMorePages()
+    {
+        return this.continuationToken != null && !this.continuationToken.isEmpty();
     }
 
     /**
@@ -119,33 +124,41 @@ public class JobQueryResponse
         }
         catch (NoSuchElementException ex)
         {
-            // previous list of jobs has been exhausted. Get next page of results if there is a next page
-
-            if (this.continuationToken == null)
+            // previous list of jobs has been exhausted. Get the next page while a continuation token is present.
+            while (hasMorePages())
             {
-                throw ex;
+                String requestedToken = this.continuationToken;
+                QueryPageOptions nextPageOptions =
+                    QueryPageOptions.builder()
+                        .continuationToken(requestedToken)
+                        .pageSize(pageOptions.getPageSize())
+                        .build();
+
+                JobQueryResponse nextPage;
+                if (this.originalQuery != null)
+                {
+                    nextPage = this.queryClient.queryJobs(this.originalQuery, nextPageOptions);
+                }
+                else
+                {
+                    nextPage = this.queryClient.queryJobs(this.jobType, this.jobStatus, nextPageOptions);
+                }
+
+                this.jobs = nextPage.jobs;
+                this.continuationToken = nextPage.continuationToken;
+
+                if (this.jobs.hasNext())
+                {
+                    return this.jobs.next();
+                }
+
+                if (requestedToken.equals(this.continuationToken))
+                {
+                    break;
+                }
             }
 
-            QueryPageOptions nextPageOptions =
-                QueryPageOptions.builder()
-                    .continuationToken(this.continuationToken)
-                    .pageSize(pageOptions.getPageSize())
-                    .build();
-
-            JobQueryResponse nextPage;
-            if (this.originalQuery != null)
-            {
-                nextPage = this.queryClient.queryJobs(this.originalQuery, nextPageOptions);
-            }
-            else
-            {
-                nextPage = this.queryClient.queryJobs(this.jobType, this.jobStatus, nextPageOptions);
-            }
-
-            this.jobs = nextPage.jobs;
-            this.continuationToken = nextPage.continuationToken;
-
-            return this.jobs.next();
+            throw ex;
         }
     }
 }
